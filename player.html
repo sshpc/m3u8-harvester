@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>资源播放器 · M3U8 Harvester</title>
+    <link rel="stylesheet" href="player.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>资源播放器</span>
+      </div>
+      <div class="tools">
+        <button class="btn" id="btn-copy">复制链接</button>
+        <button class="btn" id="btn-raw">新标签打开</button>
+        <button class="btn ghost" id="btn-reload">重新加载</button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="player-box">
+        <video id="video" controls playsinline></video>
+        <div class="placeholder" id="placeholder">正在读取链接…</div>
+      </div>
+
+      <div class="meta">
+        <div class="row">
+          <label>资源地址</label>
+          <input id="url" type="text" spellcheck="false" />
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btn-play">播放这个地址</button>
+          <span class="status" id="status"></span>
+        </div>
+      </div>
+
+      <div class="tip">
+        提示：这条链接可能是 <b>master playlist</b>（含多档码率），播放器会自动选第一档播放。
+        如果画面黑屏、控制台报 403/401，说明站点有防盗链或需要 Cookie/Token，
+        可以先在原来的页面上打开一次视频，再回来点「重新加载」。
+      </div>
+    </main>
+
+    <script src="lib/hls.min.js"></script>
+    <script src="player.js"></script>
+  </body>
+</html>

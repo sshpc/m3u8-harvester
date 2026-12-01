@@ -1,0 +1,31 @@
+{
+  "name": "m3u8-harvester",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Chrome 扩展：按卡片选择器批量打开页面，嗅探并汇总 M3U8 直链",
+  "license": "MIT",
+  "author": "sshpc",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sshpc/m3u8-harvester.git"
+  },
+  "homepage": "https://github.com/sshpc/m3u8-harvester#readme",
+  "bugs": {
+    "url": "https://github.com/sshpc/m3u8-harvester/issues"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "m3u8",
+    "hls",
+    "sniffer"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "check": "node scripts/check.js",
+    "release": "npm run check && npm run build"
+  }
+}

@@ -1,0 +1,39 @@
+# ---- 构建产物 ----
+dist/
+*.zip
+*.crx
+*.pem
+
+# ---- 依赖 ----
+node_modules/
+package-lock.json
+
+# ---- 测试与临时文件 ----
+# 端到端测试脚本、本地 HLS 测试站点、截图等
+m3u8-e2e-lead/
+m3u8-harvester-tests/
+m3u8-harvester-docs/
+_test/
+test-output/
+*.log
+last-result*.json
+chrome*.log
+
+# 浏览器临时 profile
+m3u8h-profile/
+m3u8h-*/
+profile/
+.user-data/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 其他 ----
+*.tmp
+.cache/

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>M3U8 Harvester</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="dot"></span>
+        <div>
+          <h1>M3U8 Harvester</h1>
+          <p id="subtitle">等待嗅探</p>
+        </div>
+      </div>
+      <div class="ops">
+        <button id="btn-scan" class="btn ghost" title="扫描当前标签页的卡片链接">扫描当前页</button>
+        <button id="btn-pick" class="btn ghost" title="在页面上点选一个卡片元素，自动生成选择器">人工标记</button>
+        <button id="btn-next" class="btn ghost" title="跳到列表页的下一页">翻页</button>
+        <button id="btn-stop" class="btn ghost danger" title="停止并清空队列">停止</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="links">链接 <span id="cnt-links" class="pill">0</span></button>
+      <button class="tab" data-tab="tasks">任务 <span id="cnt-tasks" class="pill">0</span></button>
+      <button class="tab" data-tab="settings">设置</button>
+    </nav>
+
+    <main>
+      <section id="pane-links" class="pane active">
+        <div class="bar">
+          <button id="btn-copy-all" class="btn primary">一键复制全部</button>
+          <button id="btn-export" class="btn ghost">导出 .txt</button>
+          <label class="chk small" title="复制时带上视频来源页，方便溯源">
+            <input type="checkbox" id="opt-with-src" />
+            <span>带来源</span>
+          </label>
+          <button id="btn-clear-links" class="btn ghost danger right">清空</button>
+        </div>
+        <div class="hint" id="links-hint">还没有捕获到链接。打开一个列表页，或点「扫描当前页」。</div>
+        <ul id="links-list" class="list"></ul>
+      </section>
+
+      <section id="pane-tasks" class="pane">
+        <div class="bar">
+          <div class="stat" id="task-stat">队列空闲</div>
+          <button id="btn-retry" class="btn ghost">重试失败项</button>
+          <button id="btn-clear-tasks" class="btn ghost danger right" title="清空全部任务，并关掉还在嗅探的标签页">一键清空</button>
+        </div>
+        <div class="hint" id="tasks-hint">嗅探失败时标签页会保留，你可以手动处理。</div>
+        <ul id="tasks-list" class="list"></ul>
+      </section>
+
+      <section id="pane-settings" class="pane">
+        <div class="sect">卡片选择器（最多 3 个，逐个叠加使用）</div>
+        <div class="grid">
+          <label class="field">
+            <span>选择器 1</span>
+            <input id="set-selector-1" type="text" placeholder=".card__cover" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>选择器 2</span>
+            <input id="set-selector-2" type="text" placeholder="留空表示不用" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>选择器 3</span>
+            <input id="set-selector-3" type="text" placeholder="留空表示不用" spellcheck="false" />
+          </label>
+        </div>
+        <div class="bar">
+          <button id="btn-pick-2" class="btn ghost">用抓手点选一个卡片</button>
+          <span id="pick-tip" class="tip"></span>
+        </div>
+        <div class="grid">
+          <label class="field">
+            <span>单页等待（秒）</span>
+            <input id="set-timeout" type="number" min="5" max="120" step="1" />
+          </label>
+          <label class="field">
+            <span>并发标签页（1–10）</span>
+            <input id="set-concurrency" type="number" min="1" max="10" step="1" />
+          </label>
+          <label class="field">
+            <span>收网延迟（毫秒）</span>
+            <input id="set-grace" type="number" min="200" max="10000" step="100" />
+          </label>
+          <label class="field">
+            <span>自动开始的最少链接数</span>
+            <input id="set-minlinks" type="number" min="1" max="50" step="1" />
+          </label>
+        </div>
+        <div class="switches">
+          <label class="chk"><input type="checkbox" id="set-autostart" /><span>打开列表页时自动开始嗅探</span></label>
+          <label class="chk"><input type="checkbox" id="set-autoclose" /><span>嗅探成功后自动关闭标签页</span></label>
+          <label class="chk"><input type="checkbox" id="set-prefermaster" /><span>只保留 master 播放列表（多码率主清单）</span></label>
+          <label class="chk"><input type="checkbox" id="set-focus" /><span>打开嗅探标签页时切换到前台</span></label>
+        </div>
+        <div class="bar">
+          <button id="btn-save" class="btn primary">保存设置</button>
+          <span id="save-tip" class="tip"></span>
+        </div>
+
+        <div class="sect danger-sect">重置插件</div>
+        <div class="hint">
+          清空全部任务和链接，把设置恢复成默认值，并关掉所有正在嗅探的标签页。这个操作不可撤销。
+        </div>
+        <div class="bar">
+          <button id="btn-reset" class="btn danger">重置全部数据</button>
+          <span id="reset-tip" class="tip"></span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span id="foot-state">就绪</span>
+      <span class="spacer"></span>
+      <a href="#" id="lnk-help">使用说明</a>
+    </footer>
+
+    <div id="toast" class="toast"></div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

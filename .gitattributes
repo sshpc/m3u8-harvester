@@ -1,0 +1,29 @@
+* text=auto eol=lf
+
+# 文本文件统一 LF，方便跨平台协作与 diff
+*.js    text eol=lf
+*.json  text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.sh    text eol=lf
+*.bat   text eol=crlf
+*.ps1   text eol=crlf
+
+# Windows 批处理脚本
+*.cmd   text eol=crlf
+
+# 二进制文件不做换行转换
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.zip   binary
+*.crx   binary
+*.pem   binary
+
+# 第三方库不参与 diff 统计
+lib/hls.min.js linguist-vendored
