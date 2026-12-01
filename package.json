@@ -1,6 +1,6 @@
 {
   "name": "m3u8-harvester",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Chrome 扩展：按卡片选择器批量打开页面，嗅探并汇总 M3U8 直链",
   "license": "MIT",

@@ -17,18 +17,22 @@ const SETTINGS_DEFAULTS = {
   autoStart: true, // 打开列表页时自动开始
   minAutoLinks: 2, // 自动开始的最少链接数
   autoClose: true, // 成功后自动关闭标签页
+  closeFailed: true, // 嗅探失败也自动关闭标签页（否则会越堆越多，拖垮浏览器）
   focusTabs: false, // 打开嗅探标签页时是否切过去
   preferMaster: true, // 有 master playlist 时只保留 master
   maxItems: 300,
 };
 
 const MAX_CONCURRENCY = 10;
+/** 连续这么多个页面都抓不到就自动熔断，避免无限开页 */
+const FAIL_BRAKE = 8;
 
 const S = {
   settings: { ...SETTINGS_DEFAULTS },
   items: [],
   links: [],
-  runtime: { running: false, queue: [], active: {}, scanned: {} },
+  // gen：每轮收割的代际号。停止时 +1，所有在途的异步任务发现代际变了就立刻收手。
+  runtime: { running: false, queue: [], active: {}, scanned: {}, gen: 0, fails: 0 },
 };
 
 // 内存里的定时器（Service Worker 重启后靠 deadline 恢复）
@@ -77,7 +81,14 @@ async function init() {
     S.links = Array.isArray(local.links) ? local.links : [];
     try {
       const sess = await chrome.storage.session.get(['runtime']);
-      if (sess.runtime) S.runtime = { ...S.runtime, ...sess.runtime };
+      if (sess.runtime) {
+        S.runtime = { ...S.runtime, ...sess.runtime };
+        S.runtime.gen = Number(S.runtime.gen) || 0;
+        S.runtime.fails = Number(S.runtime.fails) || 0;
+        S.runtime.active = S.runtime.active || {};
+        S.runtime.queue = Array.isArray(S.runtime.queue) ? S.runtime.queue : [];
+        S.runtime.scanned = S.runtime.scanned || {};
+      }
     } catch {
       /* session 存储不可用时忽略 */
     }
@@ -99,6 +110,8 @@ async function saveItems() {
 async function saveRuntime() {
   const plain = {
     running: S.runtime.running,
+    gen: S.runtime.gen,
+    fails: S.runtime.fails,
     queue: S.runtime.queue,
     scanned: S.runtime.scanned,
     active: {},
@@ -153,8 +166,9 @@ async function recover() {
     }
     armTimers(tabId);
   }
-  if (!Object.keys(S.runtime.active).length && S.runtime.queue.length) {
-    S.runtime.running = true;
+  // 只有当「本轮确实还在运行」且没有活跃标签页时才续跑队列。
+  // 之前这里不看 running，导致用户点过停止后，SW 一重启又把收割拉起来。
+  if (S.runtime.running && !Object.keys(S.runtime.active).length && S.runtime.queue.length) {
     pump();
   }
 }
@@ -212,21 +226,54 @@ async function startHarvest(urls, source = 'card') {
   return { ok: true, added: items.length };
 }
 
-async function stopHarvest() {
+/**
+ * 停止收割。
+ * 关键：先递增代际号，让所有在途的 pump()/openItem()/attemptFinish() 立刻发现
+ * 「我已经过期了」而不再开新页；然后把已经开出来的嗅探标签页全部关掉。
+ */
+async function stopHarvest({ reason = '' } = {}) {
   S.runtime.running = false;
+  S.runtime.gen = (Number(S.runtime.gen) || 0) + 1;
   S.runtime.queue = [];
+  S.runtime.fails = 0;
+  // 注意：不清 S.runtime.scanned。保持「这个列表页已经扫过」的标记，
+  // 否则停止之后列表页那点 MutationObserver 抖动会立刻把自动开始又拉起来。
+
+  const tabIds = [];
   for (const [tabId, a] of Object.entries(S.runtime.active)) {
     clearTimers(Number(tabId));
     const item = S.items.find((i) => i.id === a.id);
     if (item && item.status === 'sniffing') {
       item.status = 'failed';
-      item.error = '已手动停止';
+      item.error = reason || '已手动停止';
       item.finishedAt = Date.now();
+      item.tabId = null; // 下面就会把页面关掉，别留悬空的 tabId
     }
+    tabIds.push(Number(tabId));
     delete S.runtime.active[tabId];
   }
+  // 把停止前已经打开、还挂在那里的嗅探标签页真的关掉
+  for (const tabId of tabIds) {
+    try {
+      await chrome.tabs.remove(tabId);
+    } catch {
+      /* 标签页可能已经被用户关了 */
+    }
+  }
+  // 队列里的 pending 任务也要收尾。只清 queue 不标状态的话，它们会永远停在
+  // 「排队中」，弹窗里的忙碌徽标也消不掉，而且重置后再也不会被调度。
+  for (const item of S.items) {
+    if (item.status === 'pending') {
+      item.status = 'failed';
+      item.error = reason || '已手动停止';
+      item.finishedAt = Date.now();
+      item.tabId = null;
+    }
+  }
   await saveAll();
-  return { ok: true };
+  updateBadge();
+  notify({ type: 'harvest-done', stopped: true });
+  return { ok: true, closed: tabIds.length };
 }
 
 /** 补跑：把所有失败/中断的任务重新排进队列 */
@@ -244,37 +291,79 @@ async function retryAllFailed() {
 // 队列调度
 // ---------------------------------------------------------------------------
 
+/** pump 重入锁：finalize / startHarvest / tabs.onRemoved / alarms 都会调 pump，必须串行 */
+let pumping = false;
+let pumpWanted = false;
+
 async function pump() {
-  if (!S.runtime.running) return;
-  const limit = Math.max(1, Math.min(MAX_CONCURRENCY, Number(S.settings.concurrency) || 1));
-  while (Object.keys(S.runtime.active).length < limit && S.runtime.queue.length) {
-    const id = S.runtime.queue.shift();
-    const item = S.items.find((i) => i.id === id);
-    if (!item || item.status !== 'pending') continue;
-    try {
-      await openItem(item);
-    } catch (e) {
-      item.status = 'failed';
-      item.error = '打开标签页失败：' + (e && e.message ? e.message : e);
-      item.finishedAt = Date.now();
-    }
+  if (pumping) {
+    // 正在跑的那一轮结束后再补一轮，避免这次的调度请求被丢掉
+    pumpWanted = true;
+    return;
   }
-  await saveAll();
-  if (!S.runtime.queue.length && !Object.keys(S.runtime.active).length) {
-    S.runtime.running = false;
-    await saveRuntime();
-    notify({ type: 'harvest-done' });
+  if (!S.runtime.running) return;
+  pumping = true;
+  try {
+    do {
+      pumpWanted = false;
+      const limit = Math.max(1, Math.min(MAX_CONCURRENCY, Number(S.settings.concurrency) || 1));
+      while (S.runtime.queue.length && Object.keys(S.runtime.active).length < limit) {
+        // 每一轮都重新确认「这一轮还是不是当前这一轮」，停止/重置会让条件立刻失败
+        if (!S.runtime.running) break;
+        const gen = S.runtime.gen;
+        const id = S.runtime.queue.shift();
+        const item = S.items.find((i) => i.id === id);
+        if (!item || item.status !== 'pending') continue;
+        try {
+          await openItem(item, gen);
+        } catch (e) {
+          item.status = 'failed';
+          item.error = '打开标签页失败：' + (e && e.message ? e.message : e);
+          item.finishedAt = Date.now();
+          noteFailure();
+        }
+        if (gen !== S.runtime.gen) break; // 期间被停止了，不再继续开页
+      }
+    } while (pumpWanted && S.runtime.running);
+    await saveAll();
+    if (!S.runtime.queue.length && !Object.keys(S.runtime.active).length) {
+      if (S.runtime.running) {
+        S.runtime.running = false;
+        await saveRuntime();
+        notify({ type: 'harvest-done' });
+      }
+    }
+  } finally {
+    pumping = false;
+    pumpWanted = false;
   }
 }
 
-async function openItem(item) {
+async function openItem(item, gen) {
   item.status = 'sniffing';
   item.startedAt = Date.now();
   item.error = '';
   const tab = await chrome.tabs.create({ url: item.url, active: !!S.settings.focusTabs });
+
+  // ★ 关键：tabs.create 是异步的，等它返回时用户可能已经点了「停止」。
+  //   这时必须立刻把这个刚出生的标签页关掉，绝不能登记进 active 继续嗅探。
+  if (!S.runtime.running || gen !== S.runtime.gen) {
+    try {
+      await chrome.tabs.remove(tab.id);
+    } catch {
+      /* ignore */
+    }
+    item.status = 'failed';
+    item.error = '已手动停止';
+    item.finishedAt = Date.now();
+    item.tabId = null;
+    return;
+  }
+
   item.tabId = tab.id;
   S.runtime.active[tab.id] = {
     id: item.id,
+    gen,
     deadline: Date.now() + Math.max(5000, Number(S.settings.pageTimeout) || 25000),
     candidates: {},
     graceSet: false,
@@ -282,6 +371,26 @@ async function openItem(item) {
   armTimers(tab.id);
   notify({ type: 'item-update', id: item.id });
   await saveAll();
+}
+
+/** 记一次失败；连续失败太多次就自动熔断，防止一路开页把浏览器拖死 */
+function noteFailure() {
+  S.runtime.fails = (Number(S.runtime.fails) || 0) + 1;
+  if (S.runtime.fails >= FAIL_BRAKE && S.runtime.running) {
+    const n = S.runtime.fails;
+    stopHarvest({ reason: `连续 ${n} 个页面都没抓到 M3U8，已自动停止` }).catch(() => {});
+    notify({
+      type: 'auto-stopped',
+      message: `连续 ${n} 个页面都没抓到 M3U8，已自动停止。可能是这个站的播放器在 iframe 里，或者需要登录。`,
+    });
+    return true;
+  }
+  return false;
+}
+
+/** 抓到了就清零失败计数 */
+function noteSuccess() {
+  S.runtime.fails = 0;
 }
 
 function clearTimers(tabId) {
@@ -359,30 +468,45 @@ function addCandidate(tabId, url, patch = {}) {
 }
 
 // webRequest：请求发出时先记一笔（能拿到还没回包的链接）
+//
+// ★ 这里必须先 await init()。MV3 的 Service Worker 空闲约 30 秒就被回收，
+//   被网络事件唤醒时 S.runtime.active 还是空的初始对象，如果不先恢复状态，
+//   真实站点（页面加载慢、m3u8 请求晚）的所有命中都会被静默丢掉 ——
+//   这正是「打开页面后嗅探不到」的根因。
+async function handleBeforeRequest(d) {
+  await init();
+  if (d.tabId < 0) return;
+  if (!S.runtime.active[d.tabId]) return;
+  if (!isM3u8Url(d.url)) return;
+  addCandidate(d.tabId, d.url, {});
+}
+
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
-    if (d.tabId < 0) return;
-    if (!S.runtime.active[d.tabId]) return;
-    if (!isM3u8Url(d.url)) return;
-    addCandidate(d.tabId, d.url, {});
+    void handleBeforeRequest(d);
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'object', 'other'] }
 );
 
 // webRequest：拿到响应状态与 content-type
+async function handleHeadersReceived(d) {
+  await init();
+  if (d.tabId < 0) return;
+  if (!S.runtime.active[d.tabId]) return;
+  const h = d.responseHeaders || [];
+  const ctype = (h.find((x) => x.name.toLowerCase() === 'content-type') || {}).value || '';
+  // 地址里没有 .m3u8 也收：只要响应头是 HLS
+  if (!isM3u8Url(d.url) && !isHlsContentType(ctype)) return;
+  addCandidate(d.tabId, d.url, { status: d.statusCode || 0, ctype: String(ctype) });
+  // content-type 明确是 HLS 且 200 —— 可以直接收网
+  if (d.statusCode === 200 && isHlsContentType(ctype)) {
+    attemptFinish(d.tabId, { force: false });
+  }
+}
+
 chrome.webRequest.onHeadersReceived.addListener(
   (d) => {
-    if (d.tabId < 0) return;
-    if (!S.runtime.active[d.tabId]) return;
-    const h = d.responseHeaders || [];
-    const ctype = (h.find((x) => x.name.toLowerCase() === 'content-type') || {}).value || '';
-    // 地址里没有 .m3u8 也收：只要响应头是 HLS
-    if (!isM3u8Url(d.url) && !isHlsContentType(ctype)) return;
-    addCandidate(d.tabId, d.url, { status: d.statusCode || 0, ctype: String(ctype) });
-    // content-type 明确是 HLS 且 200 —— 可以直接收网
-    if (d.statusCode === 200 && isHlsContentType(ctype)) {
-      attemptFinish(d.tabId, { force: false });
-    }
+    void handleHeadersReceived(d);
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'object', 'other'] },
   ['responseHeaders']
@@ -547,20 +671,36 @@ async function finalize(tabId, status, { urls = [], error = '', weak = false, ca
       if (S.settings.focusTabs) {
         try {
           const [cur] = await chrome.tabs.query({ active: true, currentWindow: true });
-          if (cur && cur.id === item.tabId) await chrome.tabs.remove(item.tabId);
+          if (cur && cur.id === item.tabId) {
+            await chrome.tabs.remove(item.tabId);
+            item.tabId = null;
+          }
         } catch {
           /* ignore */
         }
       } else {
         try {
           await chrome.tabs.remove(item.tabId);
+          item.tabId = null;
         } catch {
           /* ignore */
         }
       }
     }
+    noteSuccess();
+  } else if (S.settings.closeFailed && item.tabId != null) {
+    // ★ 失败也要关页。以前这里把失败的标签页全留着，队列一长就堆出几十个
+    //   正在跑播放器的标签页，浏览器直接卡死。
+    try {
+      await chrome.tabs.remove(item.tabId);
+    } catch {
+      /* ignore */
+    }
+    item.tabId = null; // 页已经关了，留着旧 tabId 会让弹窗误显示「切到页面」
+    noteFailure();
+  } else {
+    noteFailure();
   }
-  // 失败：什么都不动，标签页保留给用户自己处理
   await saveAll();
   notify({ type: 'item-update', id: item.id });
   pump();
@@ -582,6 +722,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     item.error = '标签页被手动关闭';
     item.finishedAt = Date.now();
   }
+  if (item) item.tabId = null;
   await saveAll();
   pump();
 });
@@ -864,6 +1005,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (what === 'links' || what === 'all') S.links = [];
         if (what === 'items' || what === 'all') {
           // 清理时把还开着的嗅探标签页也收掉
+          S.runtime.gen = (Number(S.runtime.gen) || 0) + 1;
           for (const tabId of Object.keys(S.runtime.active)) {
             try {
               await chrome.tabs.remove(Number(tabId));
@@ -871,9 +1013,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               /* ignore */
             }
           }
+          for (const t of timers.values()) clearTimeout(t);
+          timers.clear();
           S.runtime.active = {};
           S.runtime.queue = [];
           S.runtime.running = false;
+          S.runtime.fails = 0;
           // 一并忘掉「哪些页面扫过了」，否则清空后再打开同一个列表页不会自动开跑
           S.runtime.scanned = {};
           S.items = [];
@@ -885,6 +1030,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       case 'reset': {
         // 重置插件数据：停掉一切、关掉嗅探标签页、任务和链接清空、设置恢复默认
+        S.runtime.gen = (Number(S.runtime.gen) || 0) + 1;
         for (const tabId of Object.keys(S.runtime.active)) {
           try {
             await chrome.tabs.remove(Number(tabId));
@@ -898,7 +1044,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         S.settings = { ...SETTINGS_DEFAULTS, cardSelectors: normalizeSelectors(SETTINGS_DEFAULTS) };
         S.items = [];
         S.links = [];
-        S.runtime = { running: false, queue: [], active: {}, scanned: {} };
+        S.runtime = { running: false, queue: [], active: {}, scanned: {}, gen: S.runtime.gen, fails: 0 };
         S.lastPick = null;
         await chrome.storage.local.clear();
         try {
@@ -953,6 +1099,32 @@ chrome.alarms.create('m3u8h-tick', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== 'm3u8h-tick') return;
   await init();
+
+  // 兜底清扫：如果这一轮其实已经不在运行（用户停过、或者浏览器重启过），
+  // 却还残留着「嗅探中」的标签页，就把它们关掉，别让它们在后台一直跑播放器。
+  if (!S.runtime.running && Object.keys(S.runtime.active).length) {
+    for (const tabIdStr of Object.keys(S.runtime.active)) {
+      const tabId = Number(tabIdStr);
+      const a = S.runtime.active[tabId];
+      clearTimers(tabId);
+      const item = S.items.find((i) => i.id === a.id);
+      if (item && item.status === 'sniffing') {
+        item.status = 'failed';
+        item.error = '任务已停止';
+        item.finishedAt = Date.now();
+      }
+      delete S.runtime.active[tabId];
+      try {
+        await chrome.tabs.remove(tabId);
+      } catch {
+        /* ignore */
+      }
+    }
+    await saveAll();
+    updateBadge();
+    return;
+  }
+
   let changed = false;
   for (const [tabIdStr, a] of Object.entries(S.runtime.active)) {
     const tabId = Number(tabIdStr);

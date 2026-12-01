@@ -226,15 +226,21 @@ function renderLinks() {
   });
 }
 
+function taskHint() {
+  return state.settings && state.settings.closeFailed === false
+    ? '嗅探失败时标签页会保留，你可以手动处理。'
+    : '嗅探失败的标签页也会自动关闭（可在设置里改）。';
+}
+
 function renderTasks() {
   const list = $('tasks-list');
   list.textContent = '';
 
   if (!state.items.length) {
-    $('tasks-hint').textContent = '嗅探失败时标签页会保留，你可以手动处理。';
+    $('tasks-hint').textContent = taskHint();
     return;
   }
-  $('tasks-hint').textContent = '嗅探失败时标签页会保留，你可以手动处理。';
+  $('tasks-hint').textContent = taskHint();
 
   state.items.forEach((it, i) => {
     const li = document.createElement('li');
@@ -292,7 +298,8 @@ function renderTasks() {
     const acts = document.createElement('div');
     acts.className = 'acts';
 
-    if (it.status === 'failed' && it.tabId != null) {
+    // 只有「失败也关页」被关掉时，失败任务的标签页才还开着，这时「切到页面」才有意义
+    if (it.status === 'failed' && it.tabId != null && state.settings && state.settings.closeFailed === false) {
       const bFocus = document.createElement('button');
       bFocus.className = 'btn ghost';
       bFocus.textContent = '切到页面';
@@ -347,6 +354,7 @@ function renderSettings() {
   $('set-minlinks').value = s.minAutoLinks || 2;
   $('set-autostart').checked = !!s.autoStart;
   $('set-autoclose').checked = !!s.autoClose;
+  $('set-closefailed').checked = s.closeFailed !== false;
   $('set-prefermaster').checked = !!s.preferMaster;
   $('set-focus').checked = !!s.focusTabs;
 }
@@ -550,6 +558,7 @@ function bindActions() {
       minAutoLinks: Math.max(1, Math.min(50, Number($('set-minlinks').value) || 2)),
       autoStart: $('set-autostart').checked,
       autoClose: $('set-autoclose').checked,
+      closeFailed: $('set-closefailed').checked,
       preferMaster: $('set-prefermaster').checked,
       focusTabs: $('set-focus').checked,
     };
@@ -623,8 +632,11 @@ function bindActions() {
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (!msg) return;
-  if (msg.type === 'item-update' || msg.type === 'harvest-done') {
+  if (msg.type === 'item-update' || msg.type === 'harvest-done' || msg.type === 'state-changed') {
     refresh();
+  }
+  if (msg.type === 'auto-stopped' && msg.message) {
+    toast(msg.message);
   }
 });
 

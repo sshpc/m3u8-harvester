@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "M3U8 Harvester · 卡片嗅探器",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "按卡片选择器（可配多个 / 可人工点选）抓取页面链接，并发打开标签页捕获 M3U8 直链，成功后自动关页并汇总到弹窗，可一键复制或在内置播放器里试播。",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5QjXvVCcGEa6w4KabE8FrCRW8sVifTyRYXRiDjEHV0xo2dccLICIg0AnxDhGTiKv291UVs+OTzMMvQjRVgcSsn8/rDcIZieDmwI4YPnik6Sk8IYyi9BvMZljZdwREwir1+1l4P2S+pKwlBOpLnMnHrivbnbG4CcFyAeEVBA7tsf5I2lCkICpdR4akIQFlTWpYLLxaFp9CpuUi+O3TdInYHiVLGW7ahKsRxPbBD31rtstBYTido8+2PPXKS2vV67TvcQ/+3uLHezH7Aq4TvZf9SvJgYYvfARriRRGzdt8kYGFBkXl024OzL+dpPE1kqXMsBJPs1g73Z13piNggsQoZwIDAQAB",
@@ -13,7 +13,9 @@
     "downloads",
     "alarms"
   ],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -36,15 +38,23 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["page-hook.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
     },
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": true
     }
