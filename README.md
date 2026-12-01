@@ -37,7 +37,7 @@
 
 | 链接 | 任务 | 设置 |
 | --- | --- | --- |
-| ![链接页](docs/popup-links.png) | ![任务页](docs/popup-tasks.png) | ![设置页](docs/popup-settings.png) |
+| ![链接页](https://raw.githubusercontent.com/sshpc/m3u8-harvester/main/docs/popup-links.png) | ![任务页](https://raw.githubusercontent.com/sshpc/m3u8-harvester/main/docs/popup-tasks.png) | ![设置页](https://raw.githubusercontent.com/sshpc/m3u8-harvester/main/docs/popup-settings.png) |
 
    - **链接**：所有抓到的 M3U8 直链。每条都有「复制 / 打开资源 / 打开 / 来源页」四个按钮。「一键复制全部」直接复制（`Ctrl/Cmd+C` 同效），「导出 .txt」存成文件，「带来源」勾上后每行是 `链接<TAB>来源页`。
    - **任务**：每个卡片的处理进度。成功的显示抓到的直链；失败的页面不会被关掉，可以直接「切到页面」自己看。右上角「一键清空」清空所有任务并关掉还在嗅探的标签页（不动已捕获的链接）。
